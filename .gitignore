@@ -1,0 +1,14 @@
+# Build output
+/build/
+/dist/
+/source-type
+/source-type.exe
+
+# Downloaded tools
+/.cache/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+/.claude/

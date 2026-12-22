@@ -1,0 +1,124 @@
+# Builds and publishes a release when a tag such as v1.2.0 is pushed.
+#
+# Orbuzo installs plugins from the latest full release of repositories with the topic
+# orbuzo-source-plugin. It needs one zip per kind of computer and orbuzo-source-plugin.json, whose
+# version must equal the tag and whose checksums must match the zips.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and sign
+    runs-on: macos-latest   # lipo and codesign need a Mac; Go builds the Windows programs from here too
+    env:
+      HAS_MAC_CERT: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test ./...
+
+      - name: Import the Developer ID certificate
+        id: cert
+        env:
+          P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        if: env.HAS_MAC_CERT == 'true'
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          rm "$RUNNER_TEMP/cert.p12"
+          echo "imported=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build the zips and the manifest
+        env:
+          MACOS_SIGNING_IDENTITY: ${{ steps.cert.outputs.imported == 'true' && secrets.MACOS_SIGNING_IDENTITY || '' }}
+        run: VERSION="${GITHUB_REF_NAME#v}" ./build.sh
+
+      - name: Check the Mac program reports the right id and version
+        run: scripts/check-build.sh build/darwin-universal/source-type "${GITHUB_REF_NAME#v}"
+
+      - name: Notarize the Mac build
+        if: steps.cert.outputs.imported == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          zip=$(ls dist/*_darwin_universal.zip)
+          xcrun notarytool submit "$zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" --wait
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  verify-windows:
+    name: Check the Windows program
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Unpack and start it
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p check
+          unzip -q dist/*_windows_amd64.zip -d check
+          scripts/check-build.sh check/source-type.exe "${GITHUB_REF_NAME#v}"
+
+  publish:
+    name: Publish the release
+    needs: [build, verify-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # create the release
+      id-token: write      # sign the attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - name: Check the manifest matches the tag
+        run: |
+          set -euo pipefail
+          test "$(jq -r .version dist/orbuzo-source-plugin.json)" = "${GITHUB_REF_NAME#v}"
+          test "$(jq -r .id dist/orbuzo-source-plugin.json)" = "freedom.youtube"
+          cd dist && jq -r '.builds[] | "\(.sha256)  \(.file)"' orbuzo-source-plugin.json | sha256sum --check
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.zip
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
