@@ -53,13 +53,16 @@ jobs:
         with:
           name: dist
           path: dist
-      - name: Unpack and start it
-        shell: bash
+      - name: Unpack
+        shell: pwsh
         run: |
-          set -euo pipefail
-          mkdir -p check
-          unzip -q dist/*_windows_amd64.zip -d check
-          scripts/check-build.sh check/source-type.exe "${GITHUB_REF_NAME#v}"
+          New-Item -ItemType Directory -Force check | Out-Null
+          Get-ChildItem dist/*_windows_amd64.zip | ForEach-Object {
+            Expand-Archive -Path $_.FullName -DestinationPath check -Force
+          }
+      - name: Start it
+        shell: bash
+        run: scripts/check-build.sh check/source-type.exe "${GITHUB_REF_NAME#v}"
 
   publish:
     name: Publish the release
