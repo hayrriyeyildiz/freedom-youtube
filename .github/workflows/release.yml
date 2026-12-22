@@ -14,10 +14,8 @@ permissions:
 
 jobs:
   build:
-    name: Build and sign
-    runs-on: macos-latest   # lipo and codesign need a Mac; Go builds the Windows programs from here too
-    env:
-      HAS_MAC_CERT: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
+    name: Build
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -27,45 +25,17 @@ jobs:
       - name: Test
         run: go test ./...
 
-      - name: Import the Developer ID certificate
-        id: cert
-        env:
-          P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-        if: env.HAS_MAC_CERT == 'true'
-        run: |
-          set -euo pipefail
-          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
-          KEYCHAIN_PASSWORD="$(uuidgen)"
-          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security list-keychains -d user -s "$KEYCHAIN"
-          rm "$RUNNER_TEMP/cert.p12"
-          echo "imported=true" >> "$GITHUB_OUTPUT"
-
       - name: Build the zips and the manifest
-        env:
-          MACOS_SIGNING_IDENTITY: ${{ steps.cert.outputs.imported == 'true' && secrets.MACOS_SIGNING_IDENTITY || '' }}
         run: VERSION="${GITHUB_REF_NAME#v}" ./build.sh
 
-      - name: Check the Mac program reports the right id and version
-        run: scripts/check-build.sh build/darwin-universal/source-type "${GITHUB_REF_NAME#v}"
-
-      - name: Notarize the Mac build
-        if: steps.cert.outputs.imported == 'true'
+      - name: Check the program reports the right id and version
         env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          CGO_ENABLED: "0"
         run: |
           set -euo pipefail
-          zip=$(ls dist/*_darwin_universal.zip)
-          xcrun notarytool submit "$zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_APP_PASSWORD" --wait
+          version="${GITHUB_REF_NAME#v}"
+          go build -trimpath -ldflags "-s -w -X main.version=$version" -o build/source-type-linux .
+          scripts/check-build.sh build/source-type-linux "$version"
 
       - uses: actions/upload-artifact@v7
         with:

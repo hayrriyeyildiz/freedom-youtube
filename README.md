@@ -155,8 +155,8 @@ macOS blocks its programs until the mark is removed:
 xattr -dr com.apple.quarantine ~/Library/Application\ Support/Orbuzo/plugins/youtube
 ```
 
-Our `source-type` is signed ad hoc (Go does that), not by a registered Apple developer, unless the
-repository has the optional macOS signing secrets. Deno is signed by its makers.
+Our `source-type` is signed ad hoc (Go does that), not by a registered Apple developer. Deno is
+signed by its makers.
 
 **Just the program:**
 
