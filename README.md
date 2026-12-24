@@ -115,7 +115,7 @@ of a short playlist. YouTube marks every playlist page with "load more", even wh
 ```bash
 ./build.sh                    # windows-amd64, windows-arm64 and darwin-universal (every Mac)
 ./build.sh windows-amd64      # just the ones named
-VERSION=1.2.3 ./build.sh      # set the version (default 0.2.0)
+VERSION=1.2.3 ./build.sh      # set the version (default 0.3.0)
 ```
 
 It tests, then for each platform builds the program, downloads the pinned yt-dlp and Deno from

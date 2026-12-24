@@ -31,11 +31,11 @@
 #   ./build.sh                       all three platforms
 #   ./build.sh windows-amd64         just the ones named
 #
-# VERSION=1.2.3 ./build.sh sets the version (default 0.2.0).
+# VERSION=1.2.3 ./build.sh sets the version (default 0.3.0).
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="${VERSION:-0.2.0}"
+VERSION="${VERSION:-0.3.0}"
 YTDLP_VERSION=2026.10.26
 DENO_VERSION=2.9.8
 
