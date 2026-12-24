@@ -50,7 +50,7 @@ func extract(page map[string]any) listing {
 	}
 	// The cards are under "contents" on a first page, and under one of the "onResponseReceived…"
 	// lists on a continuation. Headers, menus and side panels are left out on purpose.
-	for _, root := range []string{"contents", "onResponseReceivedActions", "onResponseReceivedEndpoints"} {
+	for _, root := range []string{"contents", "onResponseReceivedActions", "onResponseReceivedEndpoints", "onResponseReceivedCommands"} {
 		walk(page[root], func(key string, v map[string]any) bool {
 			switch key {
 			case "lockupViewModel":

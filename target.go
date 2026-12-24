@@ -7,20 +7,24 @@ import (
 	"strings"
 )
 
-// What a source shows: one channel, one playlist, or one video.
+// What a source shows: one channel, one playlist, one video, or one YouTube search.
 type targetKind int
 
 const (
 	kindChannel targetKind = iota + 1
 	kindPlaylist
 	kindVideo
+	kindSearch
 )
 
 // target is the thing the source's address points at, once known. id is a channel id (UC…), a
-// playlist id (PL…) or a video id.
+// playlist id (PL…) or a video id. For a search, query is the words searched for, and sp is
+// YouTube's opaque filter/sort parameter, if the address had one.
 type target struct {
-	kind targetKind
-	id   string
+	kind  targetKind
+	id    string
+	query string
+	sp    string
 }
 
 // address is the user's address after a first look, before any network. Either target is known
@@ -39,8 +43,9 @@ var (
 	errNotYouTube = errors.New("not a YouTube address")
 )
 
-// parseAddress reads a channel, playlist or video address as people paste them: with or without
-// https://, www. or m., a bare @handle, a youtu.be short link, a Shorts or live link.
+// parseAddress reads a channel, playlist, video or search address as people paste them: with or
+// without https://, www. or m., a bare @handle, a youtu.be short link, a Shorts or live link, or
+// a search results link (youtube.com/results?search_query=…).
 func parseAddress(raw string) (address, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -65,7 +70,7 @@ func parseAddress(raw string) (address, error) {
 	switch host {
 	case "youtu.be":
 		if len(segs) > 0 && videoIDPattern.MatchString(segs[0]) {
-			return address{target: target{kindVideo, segs[0]}}, nil
+			return address{target: target{kind: kindVideo, id: segs[0]}}, nil
 		}
 		return address{}, errNotYouTube
 	case "youtube.com", "youtube-nocookie.com":
@@ -79,19 +84,23 @@ func parseAddress(raw string) (address, error) {
 	switch first := segs[0]; {
 	case first == "watch":
 		if v := query.Get("v"); videoIDPattern.MatchString(v) {
-			return address{target: target{kindVideo, v}}, nil
+			return address{target: target{kind: kindVideo, id: v}}, nil
 		}
 	case first == "shorts" || first == "live" || first == "embed" || first == "v":
 		if len(segs) > 1 && videoIDPattern.MatchString(segs[1]) {
-			return address{target: target{kindVideo, segs[1]}}, nil
+			return address{target: target{kind: kindVideo, id: segs[1]}}, nil
 		}
 	case first == "playlist":
 		if list := query.Get("list"); playlistIDPattern.MatchString(list) {
-			return address{target: target{kindPlaylist, list}}, nil
+			return address{target: target{kind: kindPlaylist, id: list}}, nil
 		}
 	case first == "channel":
 		if len(segs) > 1 && channelIDPattern.MatchString(segs[1]) {
-			return address{target: target{kindChannel, segs[1]}}, nil
+			return address{target: target{kind: kindChannel, id: segs[1]}}, nil
+		}
+	case first == "results":
+		if q := strings.TrimSpace(query.Get("search_query")); q != "" {
+			return address{target: target{kind: kindSearch, query: q, sp: strings.TrimSpace(query.Get("sp"))}}, nil
 		}
 	case strings.HasPrefix(first, "@") && len(first) > 1:
 		// A channel's tab (/@name/videos) is still the channel.

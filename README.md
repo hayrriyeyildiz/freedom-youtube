@@ -1,8 +1,8 @@
 # YouTube — a source plugin for Orbuzo Desktop
 
-Shows one YouTube channel, playlist or video in Orbuzo's Sources panel. It speaks the Orbuzo source
-protocol, version 1 (`docs/source-protocol.md` in the Orbuzo repository). The protocol's reference
-implementation is the DLNA plugin, in its own repository.
+Shows one YouTube channel, playlist, video or search in Orbuzo's Sources panel. It speaks the Orbuzo
+source protocol, version 1 (`docs/source-protocol.md` in the Orbuzo repository). The protocol's
+reference implementation is the DLNA plugin, in its own repository.
 
 ## What a source shows
 
@@ -14,9 +14,10 @@ depends on what the address points at:
 | A channel — `youtube.com/@name`, `/channel/UC…`, `/c/name`, `/user/name`, or just `@name` | Folders **Videos**, **Shorts**, **Shows** and **Playlists**. A tab the channel does not have is left out. Shows and Playlists hold one folder per show or playlist, and those hold the videos. |
 | A playlist — `youtube.com/playlist?list=…` | The playlist's videos |
 | A video — `watch?v=…`, `youtu.be/…`, `/shorts/…`, `/live/…` | That one video |
+| A search — `youtube.com/results?search_query=…` | The search's videos and Shorts. Playlist and channel results are left out. A filter/sort `sp` parameter is passed to YouTube. |
 
-Search works too. In a channel source, it is the channel's own search. In a playlist or video
-source, it matches titles.
+Search works too. In a channel source, it is the channel's own search. In a playlist, video or
+search source, it matches titles of what the source lists.
 
 ### Titles in
 
@@ -75,7 +76,7 @@ user's choice to install yt-dlp.
 YouTube's published Data API needs an API key, and has no Shorts or Shows. So this source plugin
 uses the JSON API that the youtube.com website calls from the browser (`/youtubei/v1/…`). It makes
 only the calls a logged-out visitor's browser makes to look around: turn an address into a channel,
-open a tab or playlist, scroll for more, open a watch page. No API key, no sign-in.
+open a tab, playlist or search, scroll for more, open a watch page. No API key, no sign-in.
 
 That API is not published, and it changes. So `extract.go` does not follow fixed paths. It walks
 each page and picks out the card types it knows by name, old and new, wherever they sit. When
@@ -95,7 +96,8 @@ YouTube changes shape:
 | `v:<video id>` | a video, wherever it is listed |
 
 All are built from YouTube's own ids, so they stay the same across restarts. A video has the same id
-in every folder and every source it appears in, so the app knows it has imported it already.
+in every folder and every source it appears in, including search results, so the app knows it has
+imported it already.
 
 The protocol wants an id to name one thing for good, across all sources. Until 0.2.0 a tab's id was
 just `videos`, the same for every channel; now it holds the channel. **Never change the format of

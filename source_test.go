@@ -52,6 +52,9 @@ func fakeYouTube(t *testing.T) *httptest.Server {
 		extract(fixture(t, "videos")).next:   "videos_more",
 		extract(fixture(t, "playlist")).next: "playlist_more",
 	}
+	searchContinuations := map[string]string{
+		extract(fixture(t, "search_results")).next: "search_results_more",
+	}
 
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
@@ -97,6 +100,21 @@ func fakeYouTube(t *testing.T) *httptest.Server {
 				name = byParams[body.Params]
 			case body.BrowseID == "VL"+showListID:
 				name = "playlist"
+			default:
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+		case "/youtubei/v1/search":
+			switch {
+			case body.Continuation != "":
+				if name = searchContinuations[body.Continuation]; name == "" {
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					return
+				}
+			case body.Query == "postgres internals" && body.Params == "":
+				name = "search_results"
+			case body.Query == "filtered query" && body.Params == "EgIQAQ==":
+				name = "search_results"
 			default:
 				http.Error(w, "bad request", http.StatusBadRequest)
 				return
@@ -423,6 +441,88 @@ func TestSearchChannel(t *testing.T) {
 	raw, _ = s.call("search", map[string]any{"query": "  "})
 	if !strings.Contains(string(raw), `"items":[]`) {
 		t.Fatalf("empty query = %s", raw)
+	}
+}
+
+func TestSearchURLSource(t *testing.T) {
+	yt := fakeYouTube(t)
+	defer yt.Close()
+	s := start(t, yt.URL)
+	s.setup("https://www.youtube.com/results?search_query=postgres+internals")
+
+	// A general search page has lots of cards; only its videos and Shorts are this source's items.
+	top := s.page(map[string]any{"parent_id": nil, "limit": 40})
+	if len(top.Items) != 40 || top.NextCursor == nil {
+		t.Fatalf("top = %d items, next %v", len(top.Items), top.NextCursor)
+	}
+	for _, it := range top.Items {
+		if !strings.HasPrefix(it.ID, "v:") || it.ParentID != nil || it.Type != typeFile || len(it.Caps) != 0 {
+			t.Fatalf("item = %+v", it)
+		}
+	}
+	if top.Items[0].ID != "v:Q56kljmIN14" || top.Items[0].DurationMS == nil {
+		t.Fatalf("first = %+v", top.Items[0])
+	}
+
+	// The next page uses the search endpoint for its continuation, not browse.
+	next := s.page(map[string]any{"parent_id": nil, "limit": 5, "cursor": *top.NextCursor})
+	if len(next.Items) != 5 || next.NextCursor == nil {
+		t.Fatalf("next = %d items, next %v", len(next.Items), next.NextCursor)
+	}
+	for _, it := range next.Items {
+		if !strings.HasPrefix(it.ID, "v:") || it.ParentID != nil || it.Type != typeFile {
+			t.Fatalf("next item = %+v", it)
+		}
+	}
+	if next.Items[0].ID == top.Items[0].ID {
+		t.Fatalf("continuation returned the first page again: %+v", next.Items[0])
+	}
+
+	if it := s.item(top.Items[0].ID); it.ParentID != nil || it.Meta == nil || it.Meta.Title == "" {
+		t.Fatalf("video = %+v %+v", it, it.Meta)
+	}
+
+	// Searching within a search source matches the titles of its results.
+	raw, err := s.call("search", map[string]any{"query": "MVCC", "limit": 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found itemPage
+	_ = json.Unmarshal(raw, &found)
+	if len(found.Items) == 0 {
+		t.Fatalf("search = %+v", found)
+	}
+	for _, it := range found.Items {
+		if !strings.Contains(strings.ToLower(it.Label), "mvcc") || it.ParentID != nil {
+			t.Fatalf("search item = %+v", it)
+		}
+	}
+
+	if _, err := s.call("getItems", map[string]any{"parent_id": "pl:" + showListID}); err == nil || err.Code != codeNotFound {
+		t.Fatalf("a search source has no folders: %v", err)
+	}
+}
+
+func TestSearchURLFilters(t *testing.T) {
+	yt := fakeYouTube(t)
+	defer yt.Close()
+	s := start(t, yt.URL)
+	s.setup("https://www.youtube.com/results?search_query=filtered+query&sp=EgIQAQ%3D%3D")
+
+	top := s.page(map[string]any{"parent_id": nil, "limit": 1})
+	if len(top.Items) != 1 || top.Items[0].ID != "v:Q56kljmIN14" {
+		t.Fatalf("top = %+v", top)
+	}
+}
+
+func TestSearchSourceDoesNotNeedLookup(t *testing.T) {
+	s := start(t, "http://127.0.0.1:1")
+	raw, err := s.call("setOptions", map[string]any{"url": "https://www.youtube.com/results?search_query=postgres+internals"})
+	if err != nil || !strings.Contains(string(raw), statusReady) {
+		t.Fatalf("setOptions = %s, %v", raw, err)
+	}
+	if _, err := s.call("getItems", map[string]any{"parent_id": nil}); err == nil || err.Code != codeUnavailable {
+		t.Fatalf("getItems: %v", err)
 	}
 }
 

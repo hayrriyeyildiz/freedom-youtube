@@ -35,6 +35,8 @@ func TestParseAddress(t *testing.T) {
 		in      string
 		kind    targetKind
 		id      string
+		query   string
+		sp      string
 		resolve string
 	}{
 		{in: "https://www.youtube.com/@mkbhd", resolve: "https://www.youtube.com/@mkbhd"},
@@ -53,6 +55,10 @@ func TestParseAddress(t *testing.T) {
 		{in: "https://www.youtube-nocookie.com/embed/g6Die8gVFn0", kind: kindVideo, id: "g6Die8gVFn0"},
 		{in: "https://music.youtube.com/watch?v=g6Die8gVFn0", kind: kindVideo, id: "g6Die8gVFn0"},
 		{in: "https://www.youtube.com/playlist?list=PLBsP89CPrMeNIuvr9j3_EQaMwaNJ6rhuQ", kind: kindPlaylist, id: "PLBsP89CPrMeNIuvr9j3_EQaMwaNJ6rhuQ"},
+		{in: "https://www.youtube.com/results?search_query=postgress+internals", kind: kindSearch, query: "postgress internals"},
+		{in: "youtube.com/results?search_query=postgres%20internals&sp=EgIQAQ%3D%3D", kind: kindSearch, query: "postgres internals", sp: "EgIQAQ=="},
+		{in: "https://m.youtube.com/results?search_query=%D0%BF%D0%BE%D1%81%D1%82%D0%B3%D1%80%D0%B5%D1%81", kind: kindSearch, query: "постгрес"},
+		{in: "https://www.youtube.com/results?search_query=++postgres++", kind: kindSearch, query: "postgres"},
 	}
 	for _, tt := range tests {
 		got, err := parseAddress(tt.in)
@@ -60,7 +66,7 @@ func TestParseAddress(t *testing.T) {
 			t.Errorf("%q: %v", tt.in, err)
 			continue
 		}
-		want := address{target: target{tt.kind, tt.id}, resolve: tt.resolve}
+		want := address{target: target{kind: tt.kind, id: tt.id, query: tt.query, sp: tt.sp}, resolve: tt.resolve}
 		if got != want {
 			t.Errorf("%q: got %+v, want %+v", tt.in, got, want)
 		}
@@ -70,7 +76,9 @@ func TestParseAddress(t *testing.T) {
 		"", "   ", "@", "https://vimeo.com/123", "https://www.youtube.com/", "https://www.youtube.com/watch",
 		"https://www.youtube.com/watch?v=short", "https://youtu.be/", "ftp://youtube.com/@x",
 		"https://www.youtube.com/channel/notachannel", "https://www.youtube.com/feed/subscriptions",
-		"https://youtube.com.example.com/@x",
+		"https://youtube.com.example.com/@x", "https://www.youtube.com/results",
+		"https://www.youtube.com/results?search_query=", "https://www.youtube.com/results?search_query=%20%20",
+		"https://www.youtube.com/results?sp=EgIQAQ%3D%3D",
 	} {
 		if got, err := parseAddress(bad); err == nil {
 			t.Errorf("%q: got %+v, want an error", bad, got)
@@ -170,6 +178,39 @@ func TestExtractSearch(t *testing.T) {
 	}
 	if e := l.entries[0]; e.kind != entryVideo || e.id != "Od6M0AXpcxQ" || e.duration != (17*60+14)*1000 {
 		t.Errorf("first = %+v", e)
+	}
+}
+
+func TestExtractSearchResults(t *testing.T) {
+	first := extract(fixture(t, "search_results"))
+	if len(first.entries) != 45 || first.next == "" {
+		t.Fatalf("%d entries, next %q", len(first.entries), first.next)
+	}
+	videos := 0
+	for _, e := range first.entries {
+		if e.kind == entryVideo {
+			videos++
+			if !videoIDPattern.MatchString(e.id) || e.title == "" {
+				t.Errorf("video %+v", e)
+			}
+		}
+	}
+	if videos != 40 {
+		t.Errorf("videos = %d, want 40", videos)
+	}
+
+	more := extract(fixture(t, "search_results_more"))
+	if len(more.entries) != 44 || more.next == "" || more.next == first.next {
+		t.Fatalf("continuation: %d entries, next %q", len(more.entries), more.next)
+	}
+	videos = 0
+	for _, e := range more.entries {
+		if e.kind == entryVideo {
+			videos++
+		}
+	}
+	if videos != 41 {
+		t.Errorf("continuation videos = %d, want 41", videos)
 	}
 }
 

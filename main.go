@@ -1,5 +1,5 @@
 // Command youtube is Orbuzo's YouTube source plugin. A source made from it shows one YouTube
-// channel, one playlist or one video in Orbuzo's Sources panel.
+// channel, one playlist, one video or one search in Orbuzo's Sources panel.
 //
 // It speaks the Orbuzo source protocol, version 1 (docs/source-protocol.md in the Orbuzo
 // repository): JSON-RPC 2.0 over stdin and stdout, logs on stderr. It reads YouTube through the same

@@ -23,7 +23,8 @@ import (
 // holds its channel. The host remembers imported files by id, so the format of "v:" must never
 // change: every "in library" mark would be lost.
 //
-// A playlist source lists its videos at the top. A video source lists its one video there.
+// A playlist source lists its videos at the top. A video source lists its one video there. A
+// search source lists the videos and Shorts its search returns at the top.
 
 // channelTabs are the tabs a channel source shows, in order, with their labels. A tab the channel
 // does not have is left out.
@@ -42,7 +43,7 @@ const (
 	searchTabParams = "EgZzZWFyY2jyBgQKAloA"
 )
 
-// source serves one source: one channel, playlist or video.
+// source serves one source: one channel, playlist, video or search.
 type source struct {
 	host *conn
 	yt   *innertube
@@ -176,14 +177,14 @@ func info() sourceTypeInfo {
 		ID:          "freedom.youtube",
 		Name:        "YouTube",
 		Author:      "Freedom",
-		Description: "Browse a YouTube channel — its videos, Shorts, shows and playlists — or a single playlist or video.",
+		Description: "Browse a YouTube channel — its videos, Shorts, shows and playlists — or a single playlist, video or search.",
 	}
 	info.Features = []string{"search"}
 	info.Options = []optionSpec{
 		{
 			Name:        "url",
-			Label:       "Channel or video address",
-			Description: "A channel (youtube.com/@name), a video (youtube.com/watch?v=…, youtu.be/…, a Shorts link) or a playlist (youtube.com/playlist?list=…).",
+			Label:       "Channel, video, playlist or search address",
+			Description: "A channel (youtube.com/@name), a video (youtube.com/watch?v=…, youtu.be/…, a Shorts link), a playlist (youtube.com/playlist?list=…) or search results (youtube.com/results?search_query=…).",
 			Type:        "string",
 			Required:    true,
 		},
@@ -219,11 +220,11 @@ func (s *source) setOptions(ctx context.Context, params json.RawMessage) (any, e
 	// Before the lookup, so even the first page comes back in the chosen language.
 	s.yt.setLanguage(lang)
 	if in.URL == nil || strings.TrimSpace(*in.URL) == "" {
-		return nil, fieldError("url", "Paste the address of a YouTube channel, playlist or video.")
+		return nil, fieldError("url", "Paste the address of a YouTube channel, playlist, video or search.")
 	}
 	addr, err := parseAddress(*in.URL)
 	if err != nil {
-		return nil, fieldError("url", "This is not the address of a YouTube channel, playlist or video.")
+		return nil, fieldError("url", "This is not the address of a YouTube channel, playlist, video or search.")
 	}
 	s.mu.Lock()
 	s.addr = addr
@@ -272,11 +273,13 @@ func (s *source) lookup(ctx context.Context) (*found, error) {
 		if !channelIDPattern.MatchString(id) {
 			return nil, newError(codeNotFound, "YouTube has no channel at this address.")
 		}
-		t = target{kindChannel, id}
+		t = target{kind: kindChannel, id: id}
 	}
 
 	f = &found{target: t}
 	switch t.kind {
+	case kindSearch:
+		// Nothing to resolve: the search is read when the source is listed.
 	case kindChannel:
 		page, err := s.yt.browse(ctx, t.id, "", "")
 		if err != nil {
@@ -324,6 +327,8 @@ func (s *source) getItems(ctx context.Context, parentID, cursor *string, limit i
 			return onePage(items), nil
 		case kindPlaylist:
 			return s.list(ctx, cursor, limit, s.openPlaylist(f.id), s.videoUnder(nil))
+		case kindSearch:
+			return s.listWith(ctx, cursor, limit, s.openSearch(f), s.yt.searchMore, s.videoUnder(nil))
 		default: // kindVideo
 			d, err := s.details(ctx, f.id)
 			if err != nil {
@@ -457,6 +462,15 @@ func (s *source) search(ctx context.Context, query string, cursor *string, limit
 			}
 			return under(e)
 		})
+	case kindSearch:
+		words := strings.ToLower(query)
+		under := s.videoUnder(nil)
+		return s.listWith(ctx, cursor, limit, s.openSearch(f), s.yt.searchMore, func(e entry) (item, bool) {
+			if !strings.Contains(strings.ToLower(e.title), words) {
+				return item{}, false
+			}
+			return under(e)
+		})
 	default: // kindVideo
 		d, err := s.details(ctx, f.id)
 		if err != nil {
@@ -485,8 +499,15 @@ func (s *source) details(ctx context.Context, videoID string) (details, error) {
 // pageOpener fetches the first part of a page. Later parts come from its continuation tokens.
 type pageOpener func(ctx context.Context) (map[string]any, error)
 
+// pageMore fetches the next part of a page from a continuation token.
+type pageMore func(ctx context.Context, token string) (map[string]any, error)
+
 func (s *source) openPlaylist(listID string) pageOpener {
 	return func(ctx context.Context) (map[string]any, error) { return s.yt.browse(ctx, "VL"+listID, "", "") }
+}
+
+func (s *source) openSearch(f *found) pageOpener {
+	return func(ctx context.Context) (map[string]any, error) { return s.yt.searchPage(ctx, f.query, f.sp) }
 }
 
 // To fill the host's page, a listing reads at most maxFetches YouTube pages, and starts no new
@@ -507,6 +528,12 @@ const (
 // short playlist: YouTube puts a "load more" marker on every playlist page, and the page after it
 // is empty.
 func (s *source) list(ctx context.Context, cursor *string, limit int, open pageOpener, convert func(entry) (item, bool)) (any, error) {
+	return s.listWith(ctx, cursor, limit, open, s.yt.more, convert)
+}
+
+// listWith is list with the endpoint for continuation pages chosen by the caller: browse for
+// channels and playlists, search for search results.
+func (s *source) listWith(ctx context.Context, cursor *string, limit int, open pageOpener, more pageMore, convert func(entry) (item, bool)) (any, error) {
 	if limit <= 0 {
 		limit = defaultPageSize
 	}
@@ -523,7 +550,7 @@ func (s *source) list(ctx context.Context, cursor *string, limit int, open pageO
 		if token == "" {
 			page, err = open(ctx)
 		} else {
-			page, err = s.yt.more(ctx, token)
+			page, err = more(ctx, token)
 		}
 		if err != nil {
 			if fetch == 0 || errorCode(err) == codeCancelled {

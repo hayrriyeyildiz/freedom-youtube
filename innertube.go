@@ -74,6 +74,22 @@ func (c *innertube) browse(ctx context.Context, browseID, params, query string) 
 	return c.post(ctx, "browse", body)
 }
 
+// searchPage opens YouTube's search results for query. params is the opaque filter/sort value
+// from a search address's "sp" parameter, if it had one.
+func (c *innertube) searchPage(ctx context.Context, query, params string) (map[string]any, error) {
+	body := map[string]any{"query": query}
+	if params != "" {
+		body["params"] = params
+	}
+	return c.post(ctx, "search", body)
+}
+
+// searchMore fetches the next part of a search results page. Search continuations use the search
+// endpoint, not browse.
+func (c *innertube) searchMore(ctx context.Context, token string) (map[string]any, error) {
+	return c.post(ctx, "search", map[string]any{"continuation": token})
+}
+
 // more fetches the next part of a page, from a continuation token the previous part gave.
 func (c *innertube) more(ctx context.Context, token string) (map[string]any, error) {
 	return c.post(ctx, "browse", map[string]any{"continuation": token})
